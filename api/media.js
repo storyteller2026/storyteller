@@ -6,7 +6,7 @@ import { getStory } from "../lib/stories/index.js";
 import { sanitizePlayer } from "../lib/player.js";
 import { castPrompt, placeholderImage, scenePrompt, sharedPrompt, sheetPrompt, videoPrompt } from "../lib/art.js";
 import { firstOutput, getPrediction, startPrediction } from "../lib/replicate.js";
-import { blobEnabled, copyToBlob, headBlob, isOurBlobUrl } from "../lib/blob.js";
+import { blobEnabled, copyToBlob, headBlob, isOurBlobUrl, latestShared } from "../lib/blob.js";
 import { makeJob, randomId, readJob } from "../lib/jobs.js";
 import { cleanText } from "../lib/safety.js";
 import { parsePhoto } from "../lib/photo.js";
@@ -72,12 +72,13 @@ export const POST = handle(async (request) => {
     if (config.mockMedia()) return done(placeholderImage(isCast ? story.CAST[id].name : story.SHARED_SHOTS[id]), { demo: true });
     const key = `shared/${story.id}/${isCast ? "cast" : "shots"}/${id}`;
     if (!force) {
-      const existing = (await headBlob(`${key}.webp`)) || (await headBlob(`${key}.jpg`)) || (await headBlob(`${key}.png`));
+      const existing = await latestShared(key);
       if (existing) return done(existing, { cached: true });
     }
     // Look-only: report what's saved without drawing anything (used by the admin page on open).
     if (body.check === true) return json({ status: "missing" });
-    return start(config.imageModel(), { prompt: text, aspect_ratio: isCast ? "3:4" : "4:3", output_format: "webp", safety_tolerance: 2 }, key, { shared: true, kind });
+    // Each drawing gets its own file, so a redraw is never hidden behind a cached older copy.
+    return start(config.imageModel(), { prompt: text, aspect_ratio: isCast ? "3:4" : "4:3", output_format: "webp", safety_tolerance: 2 }, `${key}/v${Date.now()}`, { shared: true, kind });
   }
 
   // ---- A scene with the player in it ----
@@ -90,8 +91,7 @@ export const POST = handle(async (request) => {
 
     const castIds = (Array.isArray(body.cast) ? body.cast : []).filter((c) => story.CAST[c]).slice(0, 2);
     const castUrls = await Promise.all(castIds.map(async (c) => {
-      const k = `shared/${story.id}/cast/${c}`;
-      return (await headBlob(`${k}.webp`)) || (await headBlob(`${k}.jpg`)) || null;
+      return (await latestShared(`shared/${story.id}/cast/${c}`)) || null;
     }));
     const refs = [{ label: `the main character (${player.first})`, url: body.portrait }];
     castIds.forEach((c, i) => { if (castUrls[i]) refs.push({ label: `${story.CAST[c].look}`, url: castUrls[i] }); });
@@ -137,7 +137,7 @@ export const GET = handle(async (request) => {
   const ext = (new URL(out).pathname.match(/\.(webp|jpg|jpeg|png|mp4|webm|mov)$/i)?.[1] || (job.kind === "video" ? "mp4" : "webp")).toLowerCase();
   const pathname = `${job.key}.${ext}`;
   try {
-    const url = await copyToBlob(out, pathname, { overwrite: job.shared, maxAge: job.shared ? 3600 : 2592000 });
+    const url = await copyToBlob(out, pathname, { overwrite: false, maxAge: 2592000 });
     return done(url);
   } catch (err) {
     // Another poll may have already stored it.
