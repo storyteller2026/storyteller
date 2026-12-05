@@ -75,6 +75,8 @@ export const POST = handle(async (request) => {
       const existing = (await headBlob(`${key}.webp`)) || (await headBlob(`${key}.jpg`)) || (await headBlob(`${key}.png`));
       if (existing) return done(existing, { cached: true });
     }
+    // Look-only: report what's saved without drawing anything (used by the admin page on open).
+    if (body.check === true) return json({ status: "missing" });
     return start(config.imageModel(), { prompt: text, aspect_ratio: isCast ? "3:4" : "4:3", output_format: "webp", safety_tolerance: 2 }, key, { shared: true, kind });
   }
 

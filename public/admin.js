@@ -49,6 +49,16 @@ function card(kind, item) {
   draw.onclick = () => run(false);
   redo.onclick = () => run(true);
   c.run = run;
+  // Shows a saved picture without drawing (and without any cost).
+  c.peek = async () => {
+    try {
+      const r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: kind === "cast" ? "cast" : "shared", story: INFO.story, id: item.id, check: true }) });
+      if (r.status === "done" && r.url) {
+        urls[`${kind}:${item.id}`] = r.url;
+        img.textContent = ""; const i = new Image(); i.src = r.url; i.alt = item.name || item.id; img.append(i);
+      }
+    } catch { /* leave "Not drawn yet" */ }
+  };
   return c;
 }
 
@@ -81,6 +91,7 @@ $("login").addEventListener("submit", async (e) => {
   $("allCast").onclick = async () => { for (const c of castCards) await c.run(false); };
   $("allShots").onclick = async () => { for (const c of shotCards) await c.run(false); };
   $("panel").hidden = false;
+  for (const c of [...castCards, ...shotCards]) c.peek();
 });
 
 $("testVideo").onclick = async () => {
