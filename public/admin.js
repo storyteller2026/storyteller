@@ -24,24 +24,40 @@ async function poll(job, every) {
   throw { message: "Timed out." };
 }
 
+const KIND = { cast: "cast", shot: "shared", clip: "clip" };
+function showMedia(img, kind, url, alt, bust) {
+  img.textContent = "";
+  if (kind === "clip") {
+    const v = document.createElement("video");
+    Object.assign(v, { src: url + (bust ? `?v=${Date.now()}` : ""), controls: true, muted: true, loop: true, autoplay: true, playsInline: true });
+    img.append(v);
+  } else {
+    const i = new Image(); i.src = url + (bust ? `?v=${Date.now()}` : ""); i.alt = alt; img.append(i);
+  }
+}
+
 function card(kind, item) {
   const c = el("div", `card ${kind === "cast" ? "cast" : ""}`);
-  const img = el("div", "img", "Not drawn yet");
+  const img = el("div", "img", kind === "clip" ? "Not filmed yet" : "Not drawn yet");
   const meta = el("div", "meta");
   meta.append(el("b", null, kind === "cast" ? item.name : item.id), el("span", null, kind === "cast" ? item.look : item.text));
-  const draw = el("button", "btn", "Draw");
-  const redo = el("button", "btn", "Redraw");
+  const draw = el("button", "btn", kind === "clip" ? "Film" : "Draw");
+  const redo = el("button", "btn", kind === "clip" ? "Refilm" : "Redraw");
   const row = el("div", "btnrow"); row.append(draw, redo);
   meta.append(row);
   c.append(img, meta);
   const run = async (force) => {
     draw.disabled = redo.disabled = true;
-    img.textContent = force ? "Redrawing…" : "Checking…";
+    img.textContent = force ? (kind === "clip" ? "Refilming…" : "Redrawing…") : "Checking…";
     try {
-      let r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: kind === "cast" ? "cast" : "shared", story: INFO.story, id: item.id, force }) });
-      if (r.status === "pending") { img.textContent = "Drawing… about 20 seconds."; r = await poll(r.job, 2500); }
+      let r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: KIND[kind], story: INFO.story, id: item.id, force }) });
+      if (r.status === "pending") {
+        img.textContent = kind === "clip" ? "Filming… this takes a minute or two." : "Drawing… about 20 seconds.";
+        r = await poll(r.job, kind === "clip" ? 5000 : 2500);
+      }
+      if (!r.url) { img.textContent = "Demo mode: no video service connected."; return; }
       urls[`${kind}:${item.id}`] = r.url;
-      img.textContent = ""; const i = new Image(); i.src = r.url + (force ? `?v=${Date.now()}` : ""); i.alt = item.name || item.id; img.append(i);
+      showMedia(img, kind, r.url, item.name || item.id, force);
     } catch (e) {
       img.textContent = e.message || "Failed.";
     } finally { draw.disabled = redo.disabled = false; }
@@ -52,10 +68,10 @@ function card(kind, item) {
   // Shows a saved picture without drawing (and without any cost).
   c.peek = async () => {
     try {
-      const r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: kind === "cast" ? "cast" : "shared", story: INFO.story, id: item.id, check: true }) });
+      const r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: KIND[kind], story: INFO.story, id: item.id, check: true }) });
       if (r.status === "done" && r.url) {
         urls[`${kind}:${item.id}`] = r.url;
-        img.textContent = ""; const i = new Image(); i.src = r.url; i.alt = item.name || item.id; img.append(i);
+        showMedia(img, kind, r.url, item.name || item.id, false);
       }
     } catch { /* leave "Not drawn yet" */ }
   };
@@ -83,15 +99,17 @@ $("login").addEventListener("submit", async (e) => {
   for (const [ok, name, text] of checks) {
     const li = el("li"); li.append(el("b", ok ? "ok" : "no", ok ? "READY" : "TO DO"), el("span", null, `${name}: ${text}`)); ul.append(li);
   }
-  const cast = $("cast"), shots = $("shots");
-  cast.textContent = ""; shots.textContent = "";
+  const cast = $("cast"), shots = $("shots"), clips = $("clips");
+  cast.textContent = ""; shots.textContent = ""; clips.textContent = "";
   const castCards = INFO.cast.map((c) => card("cast", c));
   const shotCards = INFO.shots.map((s) => card("shot", s));
-  cast.append(...castCards); shots.append(...shotCards);
+  const clipCards = (INFO.clips || []).map((c) => card("clip", c));
+  cast.append(...castCards); shots.append(...shotCards); clips.append(...clipCards);
   $("allCast").onclick = async () => { for (const c of castCards) await c.run(false); };
   $("allShots").onclick = async () => { for (const c of shotCards) await c.run(false); };
+  $("allClips").onclick = async () => { for (const c of clipCards) await c.run(false); };
   $("panel").hidden = false;
-  for (const c of [...castCards, ...shotCards]) c.peek();
+  for (const c of [...castCards, ...shotCards, ...clipCards]) c.peek();
 });
 
 $("testVideo").onclick = async () => {

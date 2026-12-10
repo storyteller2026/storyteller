@@ -4,7 +4,7 @@ import { config } from "../lib/config.js";
 import { handle, HttpError, isAdmin, json, readJson, requireBeta } from "../lib/http.js";
 import { getStory } from "../lib/stories/index.js";
 import { sanitizePlayer } from "../lib/player.js";
-import { castPrompt, placeholderImage, scenePrompt, sharedPrompt, sheetPrompt, videoPrompt } from "../lib/art.js";
+import { castPrompt, clipPrompt, placeholderImage, scenePrompt, sharedPrompt, sheetPrompt, videoPrompt } from "../lib/art.js";
 import { firstOutput, getPrediction, startPrediction } from "../lib/replicate.js";
 import { blobEnabled, copyToBlob, headBlob, isOurBlobUrl, latestShared } from "../lib/blob.js";
 import { makeJob, randomId, readJob } from "../lib/jobs.js";
@@ -79,6 +79,23 @@ export const POST = handle(async (request) => {
     if (body.check === true) return json({ status: "missing" });
     // Each drawing gets its own file, so a redraw is never hidden behind a cached older copy.
     return start(config.imageModel(), { prompt: text, aspect_ratio: isCast ? "3:4" : "4:3", output_format: "webp", safety_tolerance: 2 }, `${key}/v${Date.now()}`, { shared: true, kind });
+  }
+
+  // ---- Shared cliffhanger clip: filmed once from its shared picture, replayed for everyone ----
+  if (kind === "clip") {
+    const id = String(body.id || "");
+    const motion = story.CLIPS?.[id];
+    if (!motion) throw new HttpError("not_found", "Unknown clip.", 404);
+    if (config.mockMedia()) return done(null, { demo: true });
+    const key = `shared/${story.id}/clips/${id}`;
+    if (!force) {
+      const existing = await latestShared(key);
+      if (existing) return done(existing, { cached: true });
+    }
+    if (body.check === true) return json({ status: "missing" });
+    const image = await latestShared(`shared/${story.id}/shots/${id}`);
+    if (!image) throw new HttpError("no_image", "Draw this clip's shared picture first.", 400);
+    return start(config.videoModel(), { prompt: clipPrompt(motion), first_frame_image: image, duration: config.videoDuration() }, `${key}/v${Date.now()}`, { shared: true, kind: "video" });
   }
 
   // ---- A scene with the player in it ----

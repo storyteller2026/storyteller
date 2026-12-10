@@ -248,7 +248,10 @@ async function accuse() {
     return;
   }
   live.remove();
-  state.log.push({ k: "scene", text: result.scene, media: result.shot ? { type: "image", shot: result.shot } : null });
+  const endMedia = result.ending
+    ? { type: "image", shot: "", prompt: result.ending.prompt, cast: result.ending.cast || [], motion: result.ending.motion, ending: true }
+    : result.shot ? { type: "image", shot: result.shot } : null;
+  state.log.push({ k: "scene", text: result.scene, media: endMedia });
   state.ending = result.res; state.accuse = false;
   state.log.push({ k: "end", res: result.res });
   busy = false; setWorking(false); save(); render(); scrollEnd();
@@ -264,10 +267,17 @@ function rewind(ep) {
 }
 
 // ---------- Pictures and clips ----------
+// Cinematic clips: a shared reveal clip at each cliffhanger, and a personal clip of the ending.
+function hasClip(m) {
+  return state.plan === "cinematic" && Boolean(m && (m.cliffhanger || m.ending));
+}
+function clipSettled(m) {
+  return Boolean(m.video && (m.video.status === "done" || m.video.status === "error"));
+}
 function needsWork(m) {
   if (!m || !wantsPictures()) return false;
   if (m.status !== "done" && m.status !== "error") return true;
-  if (state.plan === "cinematic" && m.cliffhanger && m.status === "done" && m.url && !(m.video && (m.video.status === "done" || m.video.status === "error"))) return true;
+  if (hasClip(m) && !clipSettled(m) && (m.clip || (m.status === "done" && m.url))) return true;
   return false;
 }
 
@@ -290,38 +300,50 @@ async function poll(job, every) {
 }
 
 async function runMedia(m) {
-  try {
-    if (m.status !== "done") {
+  // The picture
+  if (m.status !== "done" && m.status !== "error") {
+    try {
       let r;
       if (m.job) r = await poll(m.job, 2500);
       else {
         const body = m.shot
           ? { kind: "shared", story: STORY_ID, id: m.shot }
           : { kind: "scene", story: STORY_ID, prompt: m.prompt, cast: m.cast || [], player: state.player, portrait: state.portrait };
-        if (!m.shot && !state.portrait) { m.status = "error"; m.error = "no_portrait"; m.message = "Create your portrait to see yourself in the story."; return; }
-        m.status = "pending"; render();
-        r = await api("/api/media", { method: "POST", body });
-        if (r.status === "pending") { m.job = r.job; save(); r = await poll(r.job, 2500); }
+        if (!m.shot && !state.portrait) { m.status = "error"; m.error = "no_portrait"; m.message = "Create your portrait to see yourself in the story."; }
+        else {
+          m.status = "pending"; render();
+          r = await api("/api/media", { method: "POST", body });
+          if (r.status === "pending") { m.job = r.job; save(); r = await poll(r.job, 2500); }
+        }
       }
-      m.status = "done"; m.url = r.url; m.demo = Boolean(r.demo); delete m.job; save(); render();
+      if (r) { m.status = "done"; m.url = r.url; m.demo = Boolean(r.demo); delete m.job; }
+    } catch (e) {
+      m.status = "error"; m.error = e.error; m.message = e.message || "Couldn't draw this one.";
+      delete m.job;
     }
-    if (state.plan === "cinematic" && m.cliffhanger && m.url) {
-      m.video = m.video || {};
-      const v = m.video;
-      if (v.status === "done") return;
-      let r;
-      if (v.job) r = await poll(v.job, 5000);
-      else {
-        v.status = "pending"; render();
-        r = await api("/api/media", { method: "POST", body: { kind: "video", story: STORY_ID, image: m.url, prompt: m.prompt, portrait: state.portrait } });
-        if (r.status === "pending") { v.job = r.job; save(); r = await poll(r.job, 5000); }
-      }
-      v.status = "done"; v.url = r.url; v.demo = Boolean(r.demo); delete v.job;
+    save(); render();
+  }
+  // The clip. Cliffhanger clips are shared (filmed once, instant for everyone after);
+  // the ending clip is filmed from the player's own ending picture.
+  if (!hasClip(m) || clipSettled(m)) return;
+  if (!m.clip && !(m.status === "done" && m.url)) return;
+  m.video = m.video || {};
+  const v = m.video;
+  try {
+    let r;
+    if (v.job) r = await poll(v.job, 5000);
+    else {
+      v.status = "pending"; render();
+      const body = m.clip
+        ? { kind: "clip", story: STORY_ID, id: m.clip }
+        : { kind: "video", story: STORY_ID, image: m.url, prompt: m.motion || m.prompt, portrait: state.portrait };
+      r = await api("/api/media", { method: "POST", body });
+      if (r.status === "pending") { v.job = r.job; save(); r = await poll(r.job, 5000); }
     }
+    v.status = "done"; v.url = r.url; v.demo = Boolean(r.demo); delete v.job;
   } catch (e) {
-    const target = m.status === "done" && m.video ? m.video : m;
-    target.status = "error"; target.error = e.error; target.message = e.message || "Couldn't draw this one.";
-    delete target.job;
+    v.status = "error"; v.error = e.error; v.message = e.message || "The clip didn't come out.";
+    delete v.job;
   }
 }
 
@@ -352,26 +374,27 @@ function mediaFigure(m) {
   if (m.demo) cap.append(el("span", null, "Demo picture"));
   f.append(cap);
 
-  if (state.plan === "cinematic" && m.cliffhanger && m.status === "done") {
+  if (hasClip(m) && (m.clip || m.status === "done")) {
     const v = m.video || {};
+    const label = m.ending ? "Your ending" : "Cliffhanger clip";
     const c = el("figure", "frame clip");
     const box = el("div", "pic");
     if (v.status === "done" && v.url) {
       const vid = document.createElement("video");
       Object.assign(vid, { src: v.url, controls: true, playsInline: true, muted: true, loop: true, autoplay: true, preload: "metadata" });
-      vid.setAttribute("aria-label", "Cliffhanger clip");
+      vid.setAttribute("aria-label", label);
       box.append(vid);
     } else if (v.status === "done" && v.demo) {
-      box.append(el("div", "wait err", "Demo mode: your cliffhanger clip plays here once the video service is connected."));
+      box.append(el("div", "wait err", "Demo mode: the clip plays here once the video service is connected."));
     } else if (v.status === "error") {
       const w = el("div", "wait err"); w.append(el("span", null, v.message || "The clip didn't come out."));
       const b = el("button", "btn", "Try again"); b.onclick = () => retryMedia(m, true); w.append(b);
       box.append(w);
     } else {
-      box.append(el("div", "wait", "Filming the cliffhanger… this takes a minute or two."));
+      box.append(el("div", "wait", m.clip ? "Loading the cliffhanger clip…" : "Filming your ending… this takes a minute or two."));
     }
     c.append(box);
-    c.append(el("figcaption", null, "Cliffhanger clip"));
+    c.append(el("figcaption", null, label));
     const wrap = el("div"); wrap.style.display = "flex"; wrap.style.flexDirection = "column"; wrap.style.gap = "16px";
     wrap.append(f, c);
     return wrap;

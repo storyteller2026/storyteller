@@ -14,6 +14,7 @@ export async function GET(request) {
     title: story.manifest.title,
     cast: Object.entries(story.CAST).map(([id, c]) => ({ id, name: c.name, look: c.look })),
     shots: Object.entries(story.SHARED_SHOTS).map(([id, text]) => ({ id, text })),
+    clips: Object.entries(story.CLIPS || {}).map(([id, text]) => ({ id, text })),
     setup: {
       anthropic: !config.mockText(),
       replicate: !config.mockMedia(),

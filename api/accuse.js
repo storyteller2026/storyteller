@@ -34,6 +34,8 @@ export const POST = handle(async (request) => {
         signal: request.signal,
       });
     }
-    send({ t: "done", result: { res, scene: personalize(scene.trim(), state.player), shot: story.ENDING_SHOTS[res] } });
+    const e = story.ENDING_SCENES?.[res];
+    const ending = e ? { prompt: e.prompt, cast: e.cast || [], motion: e.motion } : null;
+    send({ t: "done", result: { res, scene: personalize(scene.trim(), state.player), shot: story.ENDING_SHOTS[res], ending } });
   });
 });
