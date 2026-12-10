@@ -553,7 +553,8 @@ function updateCard() {
 let pendingPlan = "illustrated";
 function showCreator(mode) {
   creatorMode = mode;
-  const prior = mode === "edit" ? state.player : ((load() || {}).player || (state && state.player) || defaultPlayer());
+  // New players start with blank name fields instead of the default "Sam Avery".
+  const prior = mode === "edit" ? state.player : ((load() || {}).player || (state && state.player) || { ...defaultPlayer(), first: "", last: "" });
   fillForm(prior);
   const lock = mode === "edit";
   for (const k of ["first", "last", "pron"]) $(`c-${k}`).disabled = lock;

@@ -1,7 +1,7 @@
 import { config } from "../lib/config.js";
 import { handle, HttpError, readJson, requireBeta } from "../lib/http.js";
 import { getStory } from "../lib/stories/index.js";
-import { buildSystem, buildUser, finishTurn, mockTurn, sanitizeState } from "../lib/engine.js";
+import { buildSystem, buildUser, finishTurn, mockTurn, sanitizeState, SCENE_TOOL } from "../lib/engine.js";
 import { parseJsonObject, streamText } from "../lib/anthropic.js";
 import { CRISIS, CRISIS_MESSAGE, cleanText } from "../lib/safety.js";
 import { ndjsonStream, sleep } from "../lib/stream.js";
@@ -34,7 +34,8 @@ export const POST = handle(async (request) => {
         system: buildSystem(story),
         user: buildUser(story, state, action),
         model: body.fast ? config.storyModelFast() : config.storyModel(),
-        maxTokens: 1500,
+        maxTokens: 2000,
+        tool: SCENE_TOOL,
         onText: (s) => send({ t: "delta", s }),
         signal: request.signal,
       });
