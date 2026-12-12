@@ -1,6 +1,6 @@
 // Storyteller reader. Talks to /api/* for the narrator, photo reading, pictures and clips.
-const STORY_ID = "room9";
-const SAVE_KEY = "storyteller-room9-v2";
+const STORY_ID = (new URLSearchParams(location.search).get("story") || "room9").replace(/[^a-z0-9]/g, "").slice(0, 30) || "room9";
+const SAVE_KEY = `storyteller-${STORY_ID}-v2`;
 const CODE_KEY = "storyteller-beta-code";
 const MAX_PERSONAL_PER_EP = 4; // pictures with you in them per episode (cliffhangers don't count)
 const MAX_PORTRAIT_DRAWS = 4;
@@ -18,6 +18,16 @@ const OPTIONS = {
 const FIELDS = ["first", "last", "pron", "drawn", "age", "build", "skin", "hair", "eyes", "glasses", "facial", "detail", "outfit"];
 
 let STORY = null;        // public story info from the server
+let LIB = [];            // the library shelf
+const SURV = () => STORY && STORY.kind === "survival";
+const DEFAULT_LABELS = {
+  creatorKicker: "Hollow Pine Lodge · Check-in", register: "Guest register", outfit: "What you wore up the mountain",
+  outfitHint: "Charcoal peacoat, black jeans, hiking boots", checkIn: "Check in", clues: "Evidence",
+  cluesEmpty: "Nothing yet. Look around, and ask hard questions.", people: "People at the lodge", working: "The lodge creaks…",
+  resume: "Continue your case", nameTaken: "That name belongs to someone at the lodge. Choose another so the story stays clear.",
+  question: "Who walks into Room 9?", lede: "Create the character you'll play. The illustrator draws you from this, so you'll see yourself in the story.",
+};
+const L = () => Object.assign({}, DEFAULT_LABELS, (STORY && STORY.labels) || {});
 let DEMO = { text: false, media: false, storage: false };
 let state = null;
 let busy = false;
@@ -151,6 +161,7 @@ function fresh(player, portrait, plan) {
     log: [{ k: "scene", text: personalize(o.text, player), media: o.media ? { ...o.media } : null }],
     choices: o.choices.slice(), awaitingEpisode: false, accuse: false, ending: null, checkpoints: {},
     personal: {}, settings: { fast: false },
+    bonds: {}, betrayed: [], out: [], final: null, seed: Math.floor(Math.random() * 4294967295) + 1,
   };
 }
 function checkpoint() {
@@ -162,6 +173,7 @@ function serverState() {
     ep: state.ep, epTurn: state.epTurn, time: state.time, clues: state.clues.map((c) => c.id),
     facts: state.facts.slice(-40), summary: state.summary, player: state.player,
     recent: state.log.filter((x) => x.k === "scene" || x.k === "act").slice(-6).map((x) => ({ k: x.k, text: x.text })),
+    bonds: state.bonds || {}, betrayed: state.betrayed || [], out: state.out || [], seed: state.seed || 1,
   };
 }
 const epDef = () => STORY.episodes[state.ep - 1];
@@ -216,7 +228,10 @@ function applyTurn(r) {
   if (r.time) state.time = r.time;
   state.epTurn = r.epTurn ?? state.epTurn + 1;
   state.choices = Array.isArray(r.choices) ? r.choices : [];
-  if (r.accuse) { state.accuse = true; state.log.push({ k: "plow" }); }
+  if (r.standing) { state.bonds = r.standing.bonds || {}; state.betrayed = r.standing.betrayed || []; state.out = r.standing.out || []; }
+  if (r.eliminated && r.eliminated.length) state.log.push({ k: "out", names: r.eliminated.map((x) => x.name) });
+  if (r.final) { state.accuse = true; state.final = r.final; state.log.push({ k: "final" }); }
+  else if (r.accuse) { state.accuse = true; state.log.push({ k: "plow" }); }
   else if (r.episodeEnded) { state.awaitingEpisode = true; state.log.push({ k: "break", ep: state.ep }); }
 }
 
@@ -227,6 +242,32 @@ function nextEpisode() {
   state.log.push({ k: "epstart", ep: state.ep });
   checkpoint();
   save(); render(); scrollEnd();
+}
+
+async function finalChoice(choice) {
+  if (busy || !state.final) return;
+  const opt = state.final.choices.find((c) => c.id === choice); if (!opt) return;
+  state.log.push({ k: "act", text: opt.label });
+  busy = true; render();
+  const live = el("div", "scene live"); $("feed").append(live);
+  setWorking(true); ctl = new AbortController();
+  let text = "", result;
+  try {
+    result = await streamPost("/api/accuse", { story: STORY_ID, state: serverState(), choice, fast: state.settings.fast },
+      (s) => { text += s; paint(live, text); scrollEnd(); }, ctl.signal);
+  } catch (e) {
+    live.remove(); state.log.pop(); busy = false; setWorking(false); render();
+    if (e.error !== "cancelled") showError(e);
+    return;
+  }
+  live.remove();
+  const endMedia = result.ending
+    ? { type: "image", shot: "", prompt: result.ending.prompt, cast: result.ending.cast || [], motion: result.ending.motion, ending: true }
+    : result.shot ? { type: "image", shot: result.shot } : null;
+  state.log.push({ k: "scene", text: result.scene, media: endMedia });
+  state.ending = result.win ? "true" : result.res; state.accuse = false;
+  state.log.push({ k: "end", res: result.res, win: result.win, finalist: result.finalist });
+  busy = false; setWorking(false); save(); render(); scrollEnd();
 }
 
 async function accuse() {
@@ -438,8 +479,19 @@ function render() {
       b.append(el("div", "t", e.title));
       if (x.k === "break") b.append(el("div", "pw", "In the full app, the next episode is where the paywall sits. Free during the beta."));
       feed.append(b);
+    } else if (x.k === "out") {
+      const f = el("div", "found");
+      for (const n of x.names) f.append(el("span", "chip out", "Eliminated: " + n));
+      feed.append(f);
+    } else if (x.k === "final") {
+      const b = el("div", "break"); b.append(el("div", "mono", "Dawn, Day 5")); b.append(el("div", "t", "The last two")); feed.append(b);
     } else if (x.k === "plow") {
       const b = el("div", "break"); b.append(el("div", "mono", "Dusk, Day 2")); b.append(el("div", "t", "The sheriff is here")); feed.append(b);
+    } else if (x.k === "end" && SURV()) {
+      const b = el("div", "break");
+      b.append(el("div", "mono", x.win ? L().endWin : L().endLose));
+      b.append(el("div", "t", x.win ? "You're the last one standing." : `${x.finalist || "They"} outlasted you.`));
+      feed.append(b);
     } else if (x.k === "end") {
       const b = el("div", "break");
       b.append(el("div", "mono", x.res === "true" ? "Case closed" : "Case not closed"));
@@ -457,11 +509,17 @@ function renderControls() {
   if (busy) return;
   if (state.ending) {
     const r = el("div", "btnrow");
-    if (state.ending !== "true" && state.checkpoints[5]) { const b = el("button", "btn primary", "Rewind to Episode 5"); b.onclick = () => rewind(5); r.append(b); }
+    if (state.ending !== "true" && state.checkpoints[STORY.episodes.length]) { const n = STORY.episodes.length; const b = el("button", "btn primary", `Rewind to Episode ${n}`); b.onclick = () => rewind(n); r.append(b); }
     const s = el("button", "btn", "Play again from the start"); s.onclick = () => showCreator("new"); r.append(s);
     c.append(r); return;
   }
   if (state.awaitingEpisode) { const b = el("button", "btn primary", `Continue to Episode ${state.ep + 1}`); b.onclick = nextEpisode; c.append(b); return; }
+  if (state.accuse && SURV() && state.final) {
+    c.append(el("p", null, `Only you and ${state.final.name} remain. One boat. One survivor. Check what you've noticed in your notebook, then decide.`));
+    for (const o of state.final.choices) { const b = el("button", "btn choice"); b.append(document.createTextNode(o.label)); b.onclick = () => finalChoice(o.id); c.append(b); }
+    const n = el("button", "btn", "Open notebook"); n.onclick = openNb; c.append(n);
+    return;
+  }
   if (state.accuse) {
     c.append(el("p", null, "The sheriff is waiting. Choose who did it and the three pieces of evidence that prove it."));
     const b = el("button", "btn primary", "Name the killer"); b.onclick = () => { openNb(); setTimeout(() => $("accuseWrap").scrollIntoView({ block: "start" }), 50); }; c.append(b);
@@ -486,10 +544,23 @@ function renderNotebook() {
   $("meDesc").textContent = lookText(p);
   $("meImg").hidden = !state.portrait; if (state.portrait) $("meImg").src = state.portrait;
   const cl = $("nbClues"); cl.textContent = "";
-  if (!state.clues.length) cl.append(el("li", "empty", "Nothing yet. Look around, and ask hard questions."));
+  $("nbCluesH").textContent = L().clues; $("nbPeopleH").textContent = L().people;
+  if (!state.clues.length) cl.append(el("li", "empty", L().cluesEmpty));
   for (const c of state.clues) { const li = el("li", "on"); li.append(el("div", "n", c.t), el("div", "d", c.d)); cl.append(li); }
   const pp = $("nbPeople"); pp.textContent = "";
-  for (const [n, d] of STORY.people) { const li = el("li"); li.append(el("div", "n", n), el("div", "d", d)); pp.append(li); }
+  STORY.people.forEach(([n, d], i) => {
+    const li = el("li");
+    if (SURV()) {
+      const id = STORY.castaways[i] && STORY.castaways[i][0];
+      const gone = (state.out || []).includes(id);
+      const b = (state.bonds || {})[id] || 0;
+      const mood = (state.betrayed || []).includes(id) ? "Feels betrayed by you" : b >= 4 ? "Trusts you completely" : b >= 2 ? "Trusts you" : b <= -3 ? "Hostile to you" : b <= -1 ? "Wary of you" : "Undecided about you";
+      li.className = gone ? "gone" : "";
+      li.append(el("div", "n", gone ? `${n} · eliminated` : n), el("div", "d", gone ? d : `${d} ${mood}.`));
+    } else li.append(el("div", "n", n), el("div", "d", d));
+    pp.append(li);
+  });
+  $("accuseWrap").hidden = SURV();
   for (const b of $("planSeg").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.v === state.plan));
   for (const b of $("tier").querySelectorAll("button")) b.setAttribute("aria-pressed", String((b.dataset.v === "fast") === state.settings.fast));
 
@@ -526,7 +597,7 @@ function updateAccuseBtn() {
   b.textContent = accuseSel.ev.length === 3 ? "Accuse" : `Accuse (${accuseSel.ev.length} of 3 chosen)`;
 }
 
-function setWorking(on) { $("working").hidden = !on; if (on) $("wlabel").textContent = "The lodge creaks…"; renderControls(); }
+function setWorking(on) { $("working").hidden = !on; if (on) $("wlabel").textContent = L().working; renderControls(); }
 function scrollEnd() {
   const last = $("feed").lastElementChild;
   if (last) last.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -563,7 +634,7 @@ function fillForm(p) { for (const k of FIELDS) $(`c-${k}`).value = p[k] || ""; u
 function nameError(p) {
   if (!p.first) return "Give your character a first name.";
   const parts = fullName(p).toLowerCase().split(/[\s'-]+/);
-  if (parts.some((w) => STORY.reservedNames.includes(w))) return "That name belongs to someone at the lodge. Choose another so the story stays clear.";
+  if (parts.some((w) => STORY.reservedNames.includes(w))) return L().nameTaken;
   return "";
 }
 function updateCard() {
@@ -581,9 +652,9 @@ function showCreator(mode) {
   fillForm(prior);
   const lock = mode === "edit";
   for (const k of ["first", "last", "pron"]) $(`c-${k}`).disabled = lock;
-  $("cTitle").textContent = lock ? "Change your look" : `Who walks into ${STORY.title}?`;
-  $("cLede").textContent = lock ? "Your name is set for this case, but you can change how you look. Pictures from here on use the new look." : "Create the character you'll play. The illustrator draws you from this, so you'll see yourself in the story.";
-  $("cGo").textContent = lock ? "Save my look" : "Check in";
+  $("cTitle").textContent = lock ? "Change your look" : L().question;
+  $("cLede").textContent = lock ? "Your name is set for this story, but you can change how you look. Pictures from here on use the new look." : L().lede;
+  $("cGo").textContent = lock ? "Save my look" : L().checkIn;
   $("cAlt").textContent = lock ? "Cancel" : "Play as the default Sam Avery";
   $("pMsg").textContent = "";
   for (const id of ["intro", "game", "portraitStep"]) $(id).hidden = true;
@@ -732,8 +803,26 @@ $("resume").onclick = () => { rememberCode(); state = load(); if (state) startGa
 (async function boot() {
   try {
     const info = await api(`/api/story?id=${STORY_ID}`);
-    STORY = info.story; DEMO = info.demo || DEMO;
+    STORY = info.story; DEMO = info.demo || DEMO; LIB = info.library || [];
     document.title = `Storyteller · ${STORY.title}`;
+    const tm = STORY.title.match(/^(.*\S)\s+(\d+)$/);
+    $("title").textContent = tm ? `${tm[1]} ` : STORY.title;
+    if (tm) $("title").append(el("b", null, tm[2]));
+    $("title").classList.toggle("long", STORY.title.length > 9);
+    const lab = L();
+    $("cKicker").textContent = lab.creatorKicker; $("rRegLabel").textContent = lab.register;
+    $("outfitLabel").firstChild.textContent = lab.outfit; $("c-outfit").placeholder = lab.outfitHint;
+    $("resume").textContent = lab.resume; $("pKicker").textContent = lab.creatorKicker.split(" · ")[0] + " · Your portrait";
+    const shelf = $("library"); shelf.textContent = "";
+    if (LIB.length > 1) {
+      shelf.hidden = false;
+      for (const b of LIB) {
+        const a = el("a", "book" + (b.id === STORY_ID ? " on" : "")); a.href = `/?story=${encodeURIComponent(b.id)}`;
+        if (b.id === STORY_ID) a.setAttribute("aria-current", "page");
+        a.append(el("span", "bt", b.title), el("span", "bk mono", b.kicker));
+        shelf.append(a);
+      }
+    }
     $("kicker").textContent = `Storyteller · ${STORY.kicker}`;
     $("logline").textContent = STORY.logline;
     const dl = $("facts"); dl.textContent = "";

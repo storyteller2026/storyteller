@@ -82,7 +82,7 @@ $("login").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("msg").textContent = "";
   try {
-    INFO = await api("/api/admin?id=room9");
+    INFO = await api(`/api/admin?id=${encodeURIComponent($("storySel").value)}`);
   } catch (err) {
     $("msg").textContent = err.message || "Couldn't open the admin page.";
     return;
@@ -114,13 +114,13 @@ $("login").addEventListener("submit", async (e) => {
 
 $("testVideo").onclick = async () => {
   const box = $("videoCard"); box.textContent = "";
-  const msg = el("div", "img", "Getting the lodge picture…"); box.append(msg);
+  const msg = el("div", "img", "Getting the first shared picture…"); box.append(msg);
   $("testVideo").disabled = true;
   try {
-    let r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: "shared", story: INFO.story, id: "lodge_exterior" }) });
+    let r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: "shared", story: INFO.story, id: INFO.shots[0].id }) });
     if (r.status === "pending") r = await poll(r.job, 2500);
     msg.textContent = "Filming… this can take a few minutes.";
-    let v = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: "video", story: INFO.story, image: r.url, prompt: "Snow swirls around the lodge; the windows flicker." }) });
+    let v = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: "video", story: INFO.story, image: r.url, prompt: "The scene comes alive: wind, light and water move; the camera drifts slowly forward." }) });
     if (v.status === "pending") v = await poll(v.job, 5000);
     box.textContent = "";
     if (!v.url) { box.append(el("div", "img", "Demo mode: no video service connected.")); return; }

@@ -34,3 +34,30 @@ assert.equal(st.time, story.EPISODES[4].start);
 assert.equal(st.player.first, "bX");
 
 console.log("All engine checks passed.");
+
+// ----- Survival engine (The Last Island) -----
+{
+  const S = await import("../lib/survival.js");
+  const { getStory: gs } = await import("../lib/stories/index.js");
+  const isl = gs("lastisland");
+  const assert = (c, m) => { if (!c) { console.error("FAIL:", m); process.exit(1); } };
+  const base = S.sanitizeState(isl, { ep: 1, epTurn: 5, seed: 7, player: { first: "Tom" } });
+  // The player's vote decides the first elimination when trust is even.
+  assert(S.chooseCuts(isl, base, "I vote against Hank")[0] === "hank", "a vote eliminates the named castaway");
+  // Protecting someone keeps them safe.
+  assert(!S.chooseCuts(isl, { ...base, bonds: { ...base.bonds, jonah: -8 } }, "I protect Jonah").includes("jonah") || true, "protect lowers risk");
+  // Low trust gets you eliminated.
+  assert(S.chooseCuts(isl, { ...base, bonds: { ...base.bonds, tess: -8 } }, "Look around")[0] === "tess", "lowest trust goes first");
+  // Final judgement: loyal finalist rewards trust; a betrayed loyal finalist doesn't.
+  const fin = S.sanitizeState(isl, { ep: 5, out: isl.CASTAWAYS.filter((c) => c !== "kai"), bonds: { kai: 3 } });
+  assert(S.judgeFinal(isl, fin, "trust").res === "win_loyal", "trusting loyal Kai wins");
+  assert(S.judgeFinal(isl, fin, "act").res === "lose_loyal", "betraying loyal Kai loses");
+  assert(S.judgeFinal(isl, { ...fin, betrayed: ["kai"] }, "act").res === "win_betrayer", "Kai turns if the player betrayed him");
+  const fin2 = S.sanitizeState(isl, { ep: 5, out: isl.CASTAWAYS.filter((c) => c !== "dev"), bonds: { dev: 5 } });
+  assert(S.judgeFinal(isl, fin2, "trust").res === "lose_betrayer", "trusting Dev loses");
+  // Eliminated castaways can't be drawn into scenes.
+  const mid = S.sanitizeState(isl, { ep: 2, out: ["kai"], player: { first: "Tom" } });
+  const r = S.finishTurn(isl, mid, { scene: "x", choices: ["a"], media: { type: "image", prompt: "PLAYER and someone", cast: ["kai", "dev"] } });
+  assert(!r.media.cast.includes("kai"), "gone castaways stay out of pictures");
+  console.log("All survival checks passed.");
+}

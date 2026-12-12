@@ -14,8 +14,9 @@
 <body>
 <div class="col">
   <section id="intro">
+    <nav class="library" id="library" aria-label="Story library" hidden></nav>
     <div class="mono kicker" id="kicker">Storyteller</div>
-    <h1 class="title">Room <b>9</b></h1>
+    <h1 class="title" id="title">Storyteller</h1>
     <p class="logline" id="logline">Loading…</p>
     <dl class="facts" id="facts"></dl>
 
@@ -23,7 +24,7 @@
       <legend class="mono">How do you want to experience it?</legend>
       <label class="plan" for="plan-text"><input type="radio" name="plan" id="plan-text" value="text"><span class="pn">Story</span><span class="pd">The narrator writes every scene around your choices.</span><span class="pp">Free during beta</span></label>
       <label class="plan" for="plan-illustrated"><input type="radio" name="plan" id="plan-illustrated" value="illustrated" checked><span class="pn">Illustrated</span><span class="pd">Plus pictures of the story, with you drawn into them.</span><span class="pp">Free during beta</span></label>
-      <label class="plan" for="plan-cinematic"><input type="radio" name="plan" id="plan-cinematic" value="cinematic"><span class="pn">Cinematic</span><span class="pd">Plus a short video clip of you at every cliffhanger.</span><span class="pp">Free during beta</span></label>
+      <label class="plan" for="plan-cinematic"><input type="radio" name="plan" id="plan-cinematic" value="cinematic"><span class="pn">Cinematic</span><span class="pd">Plus short video clips at every cliffhanger, and one of you at your ending.</span><span class="pp">Free during beta</span></label>
     </fieldset>
 
     <label class="code" for="betaCode" id="codeWrap" hidden>Beta access code<input id="betaCode" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -51,12 +52,12 @@
 </div>
 
 <section id="creator" class="wide" hidden>
-  <div class="mono kicker">Hollow Pine Lodge · Check-in</div>
+  <div class="mono kicker" id="cKicker">Check-in</div>
   <h2 id="cTitle">Who walks into Room 9?</h2>
   <p class="lede" id="cLede">Create the character you'll play. The illustrator draws you from this, so you'll see yourself in the story.</p>
   <div class="cgrid">
     <aside class="reg" aria-live="polite">
-      <div class="row mono"><span>Guest register</span><span id="rRoom">Room 4</span></div>
+      <div class="row mono"><span id="rRegLabel">Guest register</span><span id="rRoom">Room 4</span></div>
       <div class="nm" id="rName">Sam Avery</div>
       <div class="pr" id="rPron"></div>
       <div class="mono">Description on file</div>
@@ -93,7 +94,7 @@
         </div>
         <label class="f" for="c-hair">Hair<input id="c-hair" maxlength="60" placeholder="Short dark hair, a little unruly"></label>
         <label class="f" for="c-detail">One detail people remember<input id="c-detail" maxlength="60" placeholder="A thin scar on the chin"></label>
-        <label class="f" for="c-outfit">What you wore up the mountain<input id="c-outfit" maxlength="70" placeholder="Charcoal peacoat, black jeans, hiking boots"></label>
+        <label class="f" for="c-outfit" id="outfitLabel">What you wore up the mountain<input id="c-outfit" maxlength="70" placeholder="Charcoal peacoat, black jeans, hiking boots"></label>
       </fieldset>
       <div class="btnrow">
         <button type="submit" class="btn primary" id="cGo">Check in</button>
@@ -104,7 +105,7 @@
 </section>
 
 <section id="portraitStep" class="wide" hidden>
-  <div class="mono kicker">Hollow Pine Lodge · Your portrait</div>
+  <div class="mono kicker" id="pKicker">Your portrait</div>
   <h2 class="ptitle" style="font-style:italic;font-weight:800;font-size:clamp(34px,7vw,52px);line-height:1;margin:10px 0 8px">Is this you?</h2>
   <p class="lede" style="color:var(--muted);max-width:52ch;margin:0 0 24px">This portrait is how the illustrator draws you in every scene.</p>
   <div class="portrait">
@@ -124,9 +125,9 @@
 <div class="scrim" id="nbScrim" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="nbTitle">
     <div class="top"><h2 id="nbTitle">Your notebook</h2><button class="btn" id="closeNb">Close</button></div>
-    <h3 class="mono">Evidence</h3>
+    <h3 class="mono" id="nbCluesH">Evidence</h3>
     <ul class="list" id="nbClues"></ul>
-    <h3 class="mono">People at the lodge</h3>
+    <h3 class="mono" id="nbPeopleH">People at the lodge</h3>
     <ul class="list" id="nbPeople"></ul>
     <div id="accuseWrap">
       <h3 class="mono">Name the killer</h3>
@@ -138,7 +139,7 @@
     <h3 class="mono">Settings</h3>
     <div class="setting"><span>Experience</span><div class="seg" id="planSeg"><button data-v="text">Story</button><button data-v="illustrated">Illustrated</button><button data-v="cinematic">Cinematic</button></div></div>
     <div class="setting"><span>Narrator</span><div class="seg" id="tier"><button data-v="fast">Fast</button><button data-v="rich">Rich</button></div></div>
-    <div class="setting"><span>Start the case over</span><button class="btn" id="restart">Start over</button></div>
+    <div class="setting"><span>Start over</span><button class="btn" id="restart">Start over</button></div>
     <div class="setting" id="restartConfirm" hidden><span>Erase this playthrough?</span><div class="btnrow"><button class="btn primary" id="restartYes">Erase</button><button class="btn" id="restartNo">Keep</button></div></div>
   </div>
 </div>
