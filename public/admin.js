@@ -14,15 +14,24 @@ async function api(path, opts = {}) {
   if (!res.ok) throw data;
   return data;
 }
-async function poll(job, every) {
-  for (let n = 0; n < 120; n++) {
+// Waits for a picture or clip. Clips can sit in the video service's queue for a while, so they
+// get up to 30 minutes, and onTick reports how long it's been and where the job is.
+async function poll(job, every, onTick, maxMs = 10 * 60 * 1000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < maxMs) {
     await new Promise((r) => setTimeout(r, every));
-    const r = await api(`/api/media?job=${encodeURIComponent(job)}`);
+    let r;
+    try { r = await api(`/api/media?job=${encodeURIComponent(job)}`); }
+    catch (e) { if (e.error === "bad_job") throw e; continue; } // a network blip: keep waiting
     if (r.status === "done") return r;
     if (r.status === "error") throw r;
+    if (onTick) onTick(Math.floor((Date.now() - t0) / 60000), r.stage);
   }
-  throw { message: "Timed out." };
+  throw { message: "Still not finished after 30 minutes. Check Replicate's Predictions page; the job is saved, so refreshing this page keeps waiting for it instead of paying again." };
 }
+const jobKey = (kind, id) => `st-admin-job:${INFO.story}:${kind}:${id}`;
+const saveJob = (kind, id, job) => { try { job ? localStorage.setItem(jobKey(kind, id), job) : localStorage.removeItem(jobKey(kind, id)); } catch { /* ignore */ } };
+const savedJob = (kind, id) => { try { return localStorage.getItem(jobKey(kind, id)); } catch { return null; } };
 
 const KIND = { cast: "cast", shot: "shared", clip: "clip" };
 function showMedia(img, kind, url, alt, bust) {
@@ -46,19 +55,35 @@ function card(kind, item) {
   const row = el("div", "btnrow"); row.append(draw, redo);
   meta.append(row);
   c.append(img, meta);
+  const wait = (job) => {
+    saveJob(kind, item.id, job);
+    img.textContent = kind === "clip" ? "Filming… usually 1 to 5 minutes." : "Drawing… about 20 seconds.";
+    return poll(job, kind === "clip" ? 5000 : 2500, (min, stage) => {
+      if (kind !== "clip" || min < 1) return;
+      img.textContent = stage === "starting"
+        ? `Waiting in the video service's queue… ${min} min. Busy times can take 10 to 20 minutes; you can leave this page and come back.`
+        : `Filming… ${min} min.`;
+    }, kind === "clip" ? 30 * 60 * 1000 : 10 * 60 * 1000);
+  };
+  const finish = (r, force) => {
+    saveJob(kind, item.id, null);
+    if (!r.url) { img.textContent = "Demo mode: no video service connected."; return; }
+    urls[`${kind}:${item.id}`] = r.url;
+    showMedia(img, kind, r.url, item.name || item.id, force);
+  };
   const run = async (force) => {
     draw.disabled = redo.disabled = true;
     img.textContent = force ? (kind === "clip" ? "Refilming…" : "Redrawing…") : "Checking…";
     try {
+      // A job already running for this card (e.g. before a refresh): keep waiting for it instead of paying again.
+      const pendingJob = !force && savedJob(kind, item.id);
+      if (pendingJob) { finish(await wait(pendingJob), false); return; }
       let r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: KIND[kind], story: INFO.story, id: item.id, force }) });
-      if (r.status === "pending") {
-        img.textContent = kind === "clip" ? "Filming… this takes a minute or two." : "Drawing… about 20 seconds.";
-        r = await poll(r.job, kind === "clip" ? 5000 : 2500);
-      }
-      if (!r.url) { img.textContent = "Demo mode: no video service connected."; return; }
-      urls[`${kind}:${item.id}`] = r.url;
-      showMedia(img, kind, r.url, item.name || item.id, force);
+      if (r.status === "pending") r = await wait(r.job);
+      finish(r, force);
+      return;
     } catch (e) {
+      if (e.status === "error" || e.error === "bad_job") saveJob(kind, item.id, null);
       img.textContent = e.message || "Failed.";
     } finally { draw.disabled = redo.disabled = false; }
   };
@@ -70,9 +95,10 @@ function card(kind, item) {
     try {
       const r = await api("/api/media", { method: "POST", body: JSON.stringify({ kind: KIND[kind], story: INFO.story, id: item.id, check: true }) });
       if (r.status === "done" && r.url) {
+        saveJob(kind, item.id, null);
         urls[`${kind}:${item.id}`] = r.url;
         showMedia(img, kind, r.url, item.name || item.id, false);
-      }
+      } else if (savedJob(kind, item.id)) run(false); // resume waiting on a job started before a refresh
     } catch { /* leave "Not drawn yet" */ }
   };
   return c;
@@ -107,7 +133,8 @@ $("login").addEventListener("submit", async (e) => {
   cast.append(...castCards); shots.append(...shotCards); clips.append(...clipCards);
   $("allCast").onclick = async () => { for (const c of castCards) await c.run(false); };
   $("allShots").onclick = async () => { for (const c of shotCards) await c.run(false); };
-  $("allClips").onclick = async () => { for (const c of clipCards) await c.run(false); };
+  // Clips are started together, so one slow clip doesn't hold up the rest.
+  $("allClips").onclick = () => Promise.all(clipCards.map((c) => c.run(false)));
   $("panel").hidden = false;
   for (const c of [...castCards, ...shotCards, ...clipCards]) c.peek();
 });

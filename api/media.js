@@ -140,7 +140,7 @@ export const GET = handle(async (request) => {
   if (!job) throw new HttpError("bad_job", "That job has expired. Try again.", 400);
 
   const p = await getPrediction(job.id);
-  if (p.status === "starting" || p.status === "processing") return json({ status: "pending" });
+  if (p.status === "starting" || p.status === "processing") return json({ status: "pending", stage: p.status });
   if (p.status !== "succeeded") {
     const msg = String(p.error || "").toLowerCase();
     const flagged = msg.includes("nsfw") || msg.includes("safety") || msg.includes("flagged");
