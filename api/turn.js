@@ -3,6 +3,8 @@ import { handle, HttpError, readJson, requireBeta } from "../lib/http.js";
 import { getStory } from "../lib/stories/index.js";
 import * as mystery from "../lib/engine.js";
 import * as survival from "../lib/survival.js";
+import * as romance from "../lib/romance.js";
+const ENGINES = { survival, romance };
 import { parseJsonObject, streamText } from "../lib/anthropic.js";
 import { CRISIS, CRISIS_MESSAGE, cleanText } from "../lib/safety.js";
 import { ndjsonStream, sleep } from "../lib/stream.js";
@@ -14,11 +16,12 @@ export const POST = handle(async (request) => {
   if (!story) throw new HttpError("not_found", "That story doesn't exist.", 404);
   const action = cleanText(body.action, 280);
   if (!action) throw new HttpError("empty", "Choose an action or type what you do.", 400);
-  const eng = story.kind === "survival" ? survival : mystery;
+  const eng = ENGINES[story.kind] || mystery;
   const state = eng.sanitizeState(story, body.state);
   if (story.kind === "survival" && eng.pacing(story, state).ep.n === story.EPISODES.length && eng.finalistOf(story, state)) {
     throw new HttpError("final", "Only you and one other remain. Make your final choice.", 400);
   }
+  if (eng.isOver && eng.isOver(story, state)) throw new HttpError("final", "It's time for your final choice.", 400);
   // Survival stories: the server decides who is eliminated before the narrator writes it.
   const cuts = story.kind === "survival" && eng.pacing(story, state).mustEnd ? eng.chooseCuts(story, state, action) : [];
 

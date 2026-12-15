@@ -20,6 +20,7 @@ const FIELDS = ["first", "last", "pron", "drawn", "age", "build", "skin", "hair"
 let STORY = null;        // public story info from the server
 let LIB = [];            // the library shelf
 const SURV = () => STORY && STORY.kind === "survival";
+const ROM = () => STORY && STORY.kind === "romance";
 const DEFAULT_LABELS = {
   creatorKicker: "Hollow Pine Lodge · Check-in", register: "Guest register", outfit: "What you wore up the mountain",
   outfitHint: "Charcoal peacoat, black jeans, hiking boots", checkIn: "Check in", clues: "Evidence",
@@ -161,7 +162,7 @@ function fresh(player, portrait, plan) {
     log: [{ k: "scene", text: personalize(o.text, player), media: o.media ? { ...o.media } : null }],
     choices: o.choices.slice(), awaitingEpisode: false, accuse: false, ending: null, checkpoints: {},
     personal: {}, settings: { fast: false },
-    bonds: {}, betrayed: [], out: [], final: null, seed: Math.floor(Math.random() * 4294967295) + 1,
+    bonds: {}, betrayed: [], out: [], final: null, hearts: {}, edge: 0, kisses: [], seed: Math.floor(Math.random() * 4294967295) + 1,
   };
 }
 function checkpoint() {
@@ -174,6 +175,7 @@ function serverState() {
     facts: state.facts.slice(-40), summary: state.summary, player: state.player,
     recent: state.log.filter((x) => x.k === "scene" || x.k === "act").slice(-6).map((x) => ({ k: x.k, text: x.text })),
     bonds: state.bonds || {}, betrayed: state.betrayed || [], out: state.out || [], seed: state.seed || 1,
+    hearts: state.hearts || {}, edge: state.edge || 0, kisses: state.kisses || [],
   };
 }
 const epDef = () => STORY.episodes[state.ep - 1];
@@ -228,9 +230,13 @@ function applyTurn(r) {
   if (r.time) state.time = r.time;
   state.epTurn = r.epTurn ?? state.epTurn + 1;
   state.choices = Array.isArray(r.choices) ? r.choices : [];
-  if (r.standing) { state.bonds = r.standing.bonds || {}; state.betrayed = r.standing.betrayed || []; state.out = r.standing.out || []; }
+  if (r.standing) Object.assign(state, r.standing);
+  if (r.kissed) state.log.push({ k: "kiss", name: r.kissed });
   if (r.eliminated && r.eliminated.length) state.log.push({ k: "out", names: r.eliminated.map((x) => x.name) });
-  if (r.final) { state.accuse = true; state.final = r.final; state.log.push({ k: "final" }); }
+  if (r.final) {
+    state.accuse = true; state.final = r.final;
+    state.log.push(ROM() ? { k: "final", mono: "Saturday", t: "Speak now" } : { k: "final", mono: "Dawn, Day 5", t: "The last two" });
+  }
   else if (r.accuse) { state.accuse = true; state.log.push({ k: "plow" }); }
   else if (r.episodeEnded) { state.awaitingEpisode = true; state.log.push({ k: "break", ep: state.ep }); }
 }
@@ -266,7 +272,7 @@ async function finalChoice(choice) {
     : result.shot ? { type: "image", shot: result.shot } : null;
   state.log.push({ k: "scene", text: result.scene, media: endMedia });
   state.ending = result.win ? "true" : result.res; state.accuse = false;
-  state.log.push({ k: "end", res: result.res, win: result.win, finalist: result.finalist });
+  state.log.push({ k: "end", res: result.res, win: result.win, finalist: result.finalist, banner: result.banner });
   busy = false; setWorking(false); save(); render(); scrollEnd();
 }
 
@@ -484,7 +490,11 @@ function render() {
       for (const n of x.names) f.append(el("span", "chip out", "Eliminated: " + n));
       feed.append(f);
     } else if (x.k === "final") {
-      const b = el("div", "break"); b.append(el("div", "mono", "Dawn, Day 5")); b.append(el("div", "t", "The last two")); feed.append(b);
+      const b = el("div", "break"); b.append(el("div", "mono", x.mono || "Dawn, Day 5")); b.append(el("div", "t", x.t || "The last two")); feed.append(b);
+    } else if (x.k === "kiss") {
+      const f = el("div", "found"); f.append(el("span", "chip", `A kiss with ${x.name}`)); feed.append(f);
+    } else if (x.k === "end" && x.banner) {
+      const b = el("div", "break"); b.append(el("div", "mono", x.banner.mono)); b.append(el("div", "t", x.banner.title)); feed.append(b);
     } else if (x.k === "plow") {
       const b = el("div", "break"); b.append(el("div", "mono", "Dusk, Day 2")); b.append(el("div", "t", "The sheriff is here")); feed.append(b);
     } else if (x.k === "end" && SURV()) {
@@ -514,8 +524,8 @@ function renderControls() {
     c.append(r); return;
   }
   if (state.awaitingEpisode) { const b = el("button", "btn primary", `Continue to Episode ${state.ep + 1}`); b.onclick = nextEpisode; c.append(b); return; }
-  if (state.accuse && SURV() && state.final) {
-    c.append(el("p", null, `Only you and ${state.final.name} remain. One boat. One survivor. Check what you've noticed in your notebook, then decide.`));
+  if (state.accuse && state.final) {
+    c.append(el("p", null, state.final.prompt || `Only you and ${state.final.name} remain. One boat. One survivor. Check what you've noticed in your notebook, then decide.`));
     for (const o of state.final.choices) { const b = el("button", "btn choice"); b.append(document.createTextNode(o.label)); b.onclick = () => finalChoice(o.id); c.append(b); }
     const n = el("button", "btn", "Open notebook"); n.onclick = openNb; c.append(n);
     return;
@@ -557,10 +567,24 @@ function renderNotebook() {
       const mood = (state.betrayed || []).includes(id) ? "Feels betrayed by you" : b >= 4 ? "Trusts you completely" : b >= 2 ? "Trusts you" : b <= -3 ? "Hostile to you" : b <= -1 ? "Wary of you" : "Undecided about you";
       li.className = gone ? "gone" : "";
       li.append(el("div", "n", gone ? `${n} · eliminated` : n), el("div", "d", gone ? d : `${d} ${mood}.`));
+    } else if (ROM()) {
+      const id = STORY.castaways[i] && STORY.castaways[i][0];
+      let extra = "";
+      if ((STORY.lovers || []).includes(id)) {
+        const h = (state.hearts || {})[id] || 0;
+        extra = " " + (h >= 10 ? "Falling hard for you." : h >= 7 ? "Falling for you." : h >= 4 ? "Drawn to you." : h >= 1 ? "Curious about you." : "Hasn't noticed you yet.");
+        if ((state.kisses || []).some((k) => k.who === id)) extra += " You've kissed.";
+      }
+      li.append(el("div", "n", n), el("div", "d", d + extra));
     } else li.append(el("div", "n", n), el("div", "d", d));
     pp.append(li);
   });
-  $("accuseWrap").hidden = SURV();
+  $("accuseWrap").hidden = Boolean(STORY.kind && STORY.kind !== "mystery");
+  if (ROM()) {
+    const e = state.edge || 0;
+    const li = el("li"); li.append(el("div", "n", "Your revenge style"), el("div", "d", e >= 4 ? "Ruthless. They'll never see it coming." : e >= 2 ? "Sharp. You're keeping score." : e <= -3 ? "Gracious. Living well is the best revenge." : e <= -1 ? "Restrained. You're above it, mostly." : "Undecided. For now."));
+    pp.prepend(li);
+  }
   for (const b of $("planSeg").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.v === state.plan));
   for (const b of $("tier").querySelectorAll("button")) b.setAttribute("aria-pressed", String((b.dataset.v === "fast") === state.settings.fast));
 

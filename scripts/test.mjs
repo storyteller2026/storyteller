@@ -61,3 +61,27 @@ console.log("All engine checks passed.");
   assert(!r.media.cast.includes("kai"), "gone castaways stay out of pictures");
   console.log("All survival checks passed.");
 }
+
+// ----- Romance engine (Something Borrowed) -----
+{
+  const R = await import("../lib/romance.js");
+  const { getStory: gs } = await import("../lib/stories/index.js");
+  const st = gs("borrowed");
+  const assert = (c, m) => { if (!c) { console.error("FAIL:", m); process.exit(1); } };
+  const s = (o) => R.sanitizeState(st, { player: { first: "Tom" }, ...o });
+  assert(!R.kissAllowed(st, s({ ep: 2, hearts: { cole: 12 } })), "no kiss before Episode 3");
+  assert(R.kissAllowed(st, s({ ep: 3, hearts: { cole: 6 } })) === "cole", "first kiss earned in Episode 3");
+  assert(!R.kissAllowed(st, s({ ep: 3, hearts: { cole: 6 }, kisses: [{ who: "cole", ep: 3 }] })), "one kiss per episode");
+  assert(!R.kissAllowed(st, s({ ep: 5, hearts: { cole: 12 }, kisses: [{ who: "cole", ep: 3 }, { who: "cole", ep: 4 }] })), "two kisses at most");
+  // A kiss the narrator writes when it isn't allowed doesn't count.
+  const r = R.finishTurn(st, s({ ep: 2, hearts: { julian: 9 } }), { scene: "x", kiss: "julian" });
+  assert(r.standing.kisses.length === 0, "unearned kiss ignored");
+  // Endings
+  const done = (o) => s({ ep: 5, epTurn: 6, ...o });
+  assert(R.judgeFinal(st, done({ clues: ["S_altar", "S_debt"], hearts: { cole: 8 } }), "expose").payback === "triumph", "proof makes exposing work");
+  assert(R.judgeFinal(st, done({ clues: ["S_altar"] }), "expose").payback === "backfire", "too little proof backfires");
+  assert(R.judgeFinal(st, done({ clues: ["S_altar", "S_debt"], hearts: { julian: 9 }, edge: 6 }), "expose").partner === null, "Julian steps back from cruelty");
+  assert(R.judgeFinal(st, done({ hearts: { julian: 9 }, edge: -4 }), "walk").partner === "julian", "Julian stays for grace");
+  assert(R.isOver(st, done({})) && !R.isOver(st, s({ ep: 5, epTurn: 2 })), "final only after the last scene");
+  console.log("All romance checks passed.");
+}
