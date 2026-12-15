@@ -652,9 +652,11 @@ function readForm() {
   p.detail = clean(p.detail, 60);
   p.outfit = clean(p.outfit, 70);
   for (const k of Object.keys(OPTIONS)) if (!OPTIONS[k].includes(p[k])) p[k] = OPTIONS[k][0];
-  return p;
+  return applyLock(p);
 }
-function fillForm(p) { for (const k of FIELDS) $(`c-${k}`).value = p[k] || ""; updateCard(); }
+// Some stories fix part of the player character (e.g. Something Borrowed: you play a woman).
+function applyLock(p) { return Object.assign(p, (STORY && STORY.playerLock) || {}); }
+function fillForm(p) { applyLock(p); for (const k of FIELDS) $(`c-${k}`).value = p[k] || ""; updateCard(); }
 function nameError(p) {
   if (!p.first) return "Give your character a first name.";
   const parts = fullName(p).toLowerCase().split(/[\s'-]+/);
@@ -676,6 +678,8 @@ function showCreator(mode) {
   fillForm(prior);
   const lock = mode === "edit";
   for (const k of ["first", "last", "pron"]) $(`c-${k}`).disabled = lock;
+  for (const k of Object.keys((STORY && STORY.playerLock) || {})) $(`c-${k}`).disabled = true;
+  $("cNote").hidden = !STORY.playerNote; $("cNote").textContent = STORY.playerNote || "";
   $("cTitle").textContent = lock ? "Change your look" : L().question;
   $("cLede").textContent = lock ? "Your name is set for this story, but you can change how you look. Pictures from here on use the new look." : L().lede;
   $("cGo").textContent = lock ? "Save my look" : L().checkIn;
@@ -707,7 +711,8 @@ $("pFile").addEventListener("change", async (e) => {
   try {
     const data = await shrink(file);
     const r = await api("/api/describe", { method: "POST", body: { photo: data, consent: true } });
-    for (const [k, v] of Object.entries(r.fields || {})) { const f = $(`c-${k}`); if (f && v != null) f.value = v; }
+    const locked = (STORY && STORY.playerLock) || {};
+    for (const [k, v] of Object.entries(r.fields || {})) { const f = $(`c-${k}`); if (f && v != null && !(k in locked)) f.value = v; }
     updateCard();
     photoData = data;
     $("pMsg").textContent = (r.demo ? "Demo mode: sample description filled in. " : "Done. Your description is filled in. ") + "Change anything that's off. Your photo is only used to draw your portrait, then forgotten.";
@@ -731,7 +736,7 @@ $("cForm").addEventListener("submit", (e) => {
   if (err) { $("cErr").textContent = err; $("c-first").focus(); return; }
   beginWith(p);
 });
-$("cAlt").onclick = () => { if (creatorMode === "edit") startGame(); else beginWith(defaultPlayer()); };
+$("cAlt").onclick = () => { if (creatorMode === "edit") startGame(); else beginWith(applyLock(defaultPlayer())); };
 $("editLook").onclick = () => showCreator("edit");
 
 function beginWith(player) {
